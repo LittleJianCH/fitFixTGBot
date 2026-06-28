@@ -101,27 +101,27 @@ const (
 	fitFieldPosLong byte   = 1
 )
 
-// CRC-16/CCITT (polynomial 0x1021) for FIT file integrity checksums.
-var crc16Table [256]uint16
-
-func init() {
-	for i := range crc16Table {
-		crc := uint16(i << 8)
-		for j := 0; j < 8; j++ {
-			if crc&0x8000 != 0 {
-				crc = (crc << 1) ^ 0x1021
-			} else {
-				crc <<= 1
-			}
-		}
-		crc16Table[i] = crc
-	}
+// FIT CRC-16 table (nibble-based, 16 entries).
+// This is a Garmin-specific variant using polynomial 0x1021, operating
+// on 4-bit nibbles rather than full bytes.
+var fitCRCTable = [16]uint16{
+	0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401,
+	0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400,
 }
 
-func crc16Checksum(data []byte) uint16 {
+// fitCRC16 computes the FIT-specific CRC-16 over data.
+// Uses the nibble-based algorithm from the Garmin FIT SDK.
+func fitCRC16(data []byte) uint16 {
 	var crc uint16
 	for _, b := range data {
-		crc = (crc << 8) ^ crc16Table[byte(crc>>8)^b]
+		// lower 4 bits
+		tmp := fitCRCTable[crc&0xF]
+		crc = (crc >> 4) & 0x0FFF
+		crc = crc ^ tmp ^ fitCRCTable[b&0xF]
+		// upper 4 bits
+		tmp = fitCRCTable[crc&0xF]
+		crc = (crc >> 4) & 0x0FFF
+		crc = crc ^ tmp ^ fitCRCTable[(b>>4)&0xF]
 	}
 	return crc
 }
@@ -317,7 +317,7 @@ func FixFitFile(input []byte) ([]byte, int, error) {
 	out.Write(input[:hdrSize])
 	out.Write(fixed)
 	if hasCRC {
-		crc := crc16Checksum(fixed)
+		crc := fitCRC16(fixed)
 		var crcBuf [2]byte
 		binary.LittleEndian.PutUint16(crcBuf[:], crc)
 		out.Write(crcBuf[:])
